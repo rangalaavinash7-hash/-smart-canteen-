@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout · BVC Canteen</title><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/static/css/style.css"></head>
+<body class="inner-page">
+  <header class="navbar simple"><a class="brand" href="/"><span class="brand-mark">BVC</span><span><strong>SMART CANTEEN</strong></span></a><a class="cart-button" href="/cart">Cart <span id="cart-count">0</span></a></header>
+  <main class="page-shell"><div class="page-heading"><div><small>SECURE CHECKOUT</small><h1>Pickup & Payment</h1></div><span class="demo-badge">Demo payment mode</span></div>
+  <form id="checkout-form" class="checkout-layout"><section class="checkout-main"><h2>Student Details</h2><div class="form-grid"><label>Student Name<input name="student_name" required></label><label>Roll Number<input name="roll_number" required></label><label>Department<input name="department" required></label><label>Class / Section<input name="class_section" required></label><label>Contact Number<input name="contact_number" pattern="[0-9]{10}" required></label></div>
+  <label class="group-toggle"><input type="checkbox" name="group_order"><span><strong>Combine Classroom Group Order</strong><small>For classroom, bench or lab groups</small></span></label><label id="group-label-field" class="hidden">Group Order Label<input name="group_label" placeholder="e.g. CSE 2A – Bench 3"></label>
+  <h2>Pickup Date & Slot</h2><label>Pickup Date<input type="date" name="pickup_date" required></label><div id="slot-grid" class="slot-grid"></div></section><aside class="order-summary"><h3>Payment Summary</h3><div id="checkout-items"></div><hr><div class="summary-row"><span>Subtotal</span><strong id="checkout-subtotal">₹0</strong></div><div class="summary-row"><span>Parcel charges</span><strong id="checkout-parcel">₹0</strong></div><div class="summary-total"><span>Total</span><strong id="checkout-total">₹0</strong></div><button class="button primary full" type="submit">Pay Securely</button><small class="payment-note">Online payment only · Razorpay test mode when configured</small></aside></form></main>
+  <div id="toast" class="toast"></div><script src="/static/js/app.js"></script>
+</body></html>
