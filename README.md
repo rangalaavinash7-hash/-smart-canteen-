@@ -19,6 +19,8 @@ Local development uses `canteen.db`. Orders and payment totals are recalculated 
 
 The merchant UPI ID is fixed to `Q454323053@ybl`. Checkout displays the supplied original PhonePe QR and creates an order-specific UPI URI/QR containing the exact amount in INR. The static merchant QR is only a reference; use the order-specific QR to include the order amount.
 
+QR metadata is stored in `data/payment.json` and is used by the backend checkout JSON response. Keep `merchant_upi_id` unchanged; the backend rejects a different value. The dynamic payment amount is calculated from the server-side order and is not read from JSON.
+
 Direct UPI payments cannot be verified by a browser callback or by scanning a QR. Without gateway credentials, the order remains `PENDING` until an authorized admin checks the actual settlement and enters its transaction reference. The application never marks a payment successful because the customer opened an app or clicked a button.
 
 ### Razorpay setup

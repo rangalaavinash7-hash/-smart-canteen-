@@ -4,6 +4,7 @@ import io
 import base64
 import hmac
 import hashlib
+import json
 from urllib.parse import urlencode
 from datetime import date
 
@@ -39,13 +40,33 @@ app.secret_key = os.getenv("SECRET_KEY") or os.urandom(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 app.config["DATABASE_INITIALIZED"] = False
 
+CART_KEY = "bvc_cart"
+MERCHANT_UPI_ID = "Q454323053@ybl"
+PAYMENT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "data", "payment.json")
+with open(PAYMENT_CONFIG_PATH, encoding="utf-8") as payment_config_file:
+    PAYMENT_CONFIG = json.load(payment_config_file)
+if not isinstance(PAYMENT_CONFIG, dict):
+    raise ValueError("data/payment.json must contain a JSON object")
+required_payment_fields = (
+    "merchant_upi_id",
+    "payee_name",
+    "merchant_qr_image",
+    "merchant_code",
+    "mode",
+    "purpose",
+    "currency",
+)
+if any(
+    not isinstance(PAYMENT_CONFIG.get(field), str) or not PAYMENT_CONFIG[field]
+    for field in required_payment_fields
+):
+    raise ValueError("data/payment.json is missing required string values")
+if PAYMENT_CONFIG["merchant_upi_id"] != MERCHANT_UPI_ID:
+    raise ValueError("The merchant UPI ID in data/payment.json must remain unchanged")
+
 if not os.getenv("VERCEL"):
     init_db()
     app.config["DATABASE_INITIALIZED"] = True
-
-CART_KEY = "bvc_cart"
-MERCHANT_UPI_ID = "Q454323053@ybl"
-MERCHANT_PAYEE_NAME = "PhonePeMerchant"
 
 
 @app.before_request
@@ -163,16 +184,15 @@ def calculate_cart(items):
 
 
 def make_upi_payment_qr(total, order_id):
-    upi_id = MERCHANT_UPI_ID
-    payee = MERCHANT_PAYEE_NAME
+    upi_id = PAYMENT_CONFIG["merchant_upi_id"]
     upi_uri = "upi://pay?" + urlencode({
         "pa": upi_id,
-        "pn": payee,
-        "mc": "0000",
-        "mode": "02",
-        "purpose": "00",
+        "pn": PAYMENT_CONFIG["payee_name"],
+        "mc": PAYMENT_CONFIG["merchant_code"],
+        "mode": PAYMENT_CONFIG["mode"],
+        "purpose": PAYMENT_CONFIG["purpose"],
         "am": f"{total:.2f}",
-        "cu": "INR",
+        "cu": PAYMENT_CONFIG["currency"],
         "tn": f"BVC Canteen Order {order_id}",
         "tr": order_id,
     })
@@ -220,12 +240,12 @@ def _checkout_payload(order, gateway_error=None):
         "upi_id": upi_id,
         "upi_uri": upi_uri,
         "qr_data": qr_data,
-        "merchant_qr_url": "/static/images/phonepe-merchant.jpeg",
+        "merchant_qr_url": PAYMENT_CONFIG["merchant_qr_image"],
         "gateway_available": bool(gateway_order_id and payment_gateway_configured()),
         "gateway_order_id": gateway_order_id,
         "gateway_key_id": os.getenv("RAZORPAY_KEY_ID") if gateway_order_id else None,
         "gateway_amount": int(order["total"]) * 100,
-        "gateway_currency": "INR",
+        "gateway_currency": PAYMENT_CONFIG["currency"],
         "gateway_error": gateway_error,
         "phone_number": "8074024154",
         "address": "BVC Engineering College, Odalarevu, Main Canteen Block",

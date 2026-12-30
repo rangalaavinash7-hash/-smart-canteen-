@@ -1,0 +1,9 @@
+{
+  "merchant_upi_id": "Q454323053@ybl",
+  "payee_name": "PhonePeMerchant",
+  "merchant_qr_image": "/static/images/phonepe-merchant.jpeg",
+  "merchant_code": "0000",
+  "mode": "02",
+  "purpose": "00",
+  "currency": "INR"
+}

@@ -70,11 +70,19 @@ class PaymentFlowTests(unittest.TestCase):
         self.assertEqual(result["payment_status"], "PENDING")
         self.assertFalse(result["gateway_available"])
         self.assertEqual(result["upi_id"], "Q454323053@ybl")
+        self.assertEqual(result["upi_id"], canteen.PAYMENT_CONFIG["merchant_upi_id"])
         self.assertEqual(query["pa"], ["Q454323053@ybl"])
+        self.assertEqual(query["pn"], [canteen.PAYMENT_CONFIG["payee_name"]])
         self.assertEqual(query["am"], ["20.00"])
-        self.assertEqual(query["cu"], ["INR"])
+        self.assertEqual(query["mc"], [canteen.PAYMENT_CONFIG["merchant_code"]])
+        self.assertEqual(query["mode"], [canteen.PAYMENT_CONFIG["mode"]])
+        self.assertEqual(query["purpose"], [canteen.PAYMENT_CONFIG["purpose"]])
+        self.assertEqual(query["cu"], [canteen.PAYMENT_CONFIG["currency"]])
         self.assertTrue(result["qr_data"].startswith("data:image/png;base64,"))
-        self.assertEqual(result["merchant_qr_url"], "/static/images/phonepe-merchant.jpeg")
+        self.assertEqual(
+            result["merchant_qr_url"],
+            canteen.PAYMENT_CONFIG["merchant_qr_image"],
+        )
 
         duplicate, _, _ = self.create_order(idempotency_key=key)
         self.assertEqual(duplicate.status_code, 200)
