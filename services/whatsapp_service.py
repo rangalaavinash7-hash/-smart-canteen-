@@ -1,5 +1,8 @@
 import os
+import logging
 import requests
+
+logger = logging.getLogger(__name__)
 
 
 def format_order(order, items):
@@ -46,7 +49,11 @@ def send_paid_order(order, items):
         "type": "text",
         "text": {"body": format_order(order, items)},
     }
-    response = requests.post(url, headers=headers, json=payload, timeout=15)
+    try:
+        response = requests.post(url, headers=headers, json=payload, timeout=8)
+    except requests.exceptions.RequestException as exc:
+        logger.exception("WhatsApp notification request failed for %s", order["id"])
+        return {"status": "FAILED", "message": str(exc)[:500]}
     if 200 <= response.status_code < 300:
-        return {"status": "SENT", "message": response.text}
+        return {"status": "ACCEPTED", "message": response.text[:500]}
     return {"status": "PENDING", "message": f"HTTP {response.status_code}: {response.text}"}

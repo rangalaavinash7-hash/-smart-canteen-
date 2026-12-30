@@ -1,7 +1,61 @@
 import sqlite3
+import os
 from pathlib import Path
 
-DB_PATH = Path(__file__).with_name("canteen.db")
+DB_PATH = Path(os.getenv("SQLITE_PATH", Path(__file__).with_name("canteen.db")))
+
+
+class DatabaseConfigurationError(RuntimeError):
+    pass
+
+
+class DatabaseUnavailableError(RuntimeError):
+    pass
+
+
+class _PostgresRow(dict):
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            key = tuple(self.keys())[key]
+        return super().__getitem__(key)
+
+
+class _PostgresResult:
+    def __init__(self, cursor):
+        self.cursor = cursor
+
+    @property
+    def rowcount(self):
+        return self.cursor.rowcount
+
+    def fetchone(self):
+        row = self.cursor.fetchone()
+        return _PostgresRow(row) if row is not None else None
+
+    def fetchall(self):
+        return [_PostgresRow(row) for row in self.cursor.fetchall()]
+
+
+class _PostgresConnection:
+    def __init__(self, connection, psycopg):
+        self.connection = connection
+        self.psycopg = psycopg
+
+    def execute(self, statement, parameters=()):
+        try:
+            cursor = self.connection.execute(statement.replace("?", "%s"), parameters)
+        except self.psycopg.Error as exc:
+            raise DatabaseUnavailableError("Persistent database query failed") from exc
+        return _PostgresResult(cursor)
+
+    def commit(self):
+        try:
+            self.connection.commit()
+        except self.psycopg.Error as exc:
+            raise DatabaseUnavailableError("Persistent database commit failed") from exc
+
+    def close(self):
+        self.connection.close()
 
 CATEGORIES = [
     "Breakfast / Tiffin",
@@ -86,6 +140,28 @@ IMAGES = {
 
 
 def get_db():
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise DatabaseConfigurationError(
+                "Install the psycopg[binary] dependency to use DATABASE_URL"
+            ) from exc
+        try:
+            connection = psycopg.connect(
+                database_url,
+                row_factory=dict_row,
+                connect_timeout=5,
+            )
+        except psycopg.Error as exc:
+            raise DatabaseUnavailableError("Could not connect to DATABASE_URL") from exc
+        return _PostgresConnection(connection, psycopg)
+    if os.getenv("VERCEL"):
+        raise DatabaseConfigurationError(
+            "Set DATABASE_URL to a persistent PostgreSQL database in Vercel."
+        )
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -94,7 +170,7 @@ def get_db():
 
 def init_db():
     conn = get_db()
-    conn.executescript("""
+    schema = """
     CREATE TABLE IF NOT EXISTS menu_items (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT UNIQUE NOT NULL,
@@ -122,7 +198,14 @@ def init_db():
         parcel_charges INTEGER NOT NULL DEFAULT 0,
         total INTEGER NOT NULL,
         status TEXT NOT NULL DEFAULT 'PENDING',
+        payment_status TEXT NOT NULL DEFAULT 'PENDING',
+        payment_method TEXT NOT NULL DEFAULT 'UPI',
         payment_reference TEXT,
+        gateway_order_id TEXT,
+        gateway_payment_id TEXT,
+        idempotency_key TEXT,
+        admin_sms_status TEXT NOT NULL DEFAULT 'NOT_SENT',
+        customer_sms_status TEXT NOT NULL DEFAULT 'NOT_SENT',
         qr_reference TEXT,
         whatsapp_status TEXT DEFAULT 'NOT_SENT',
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
@@ -153,25 +236,102 @@ def init_db():
         response TEXT,
         created_at TEXT DEFAULT CURRENT_TIMESTAMP
     );
-    """)
-    count = conn.execute("SELECT COUNT(*) FROM menu_items").fetchone()[0]
-    if count == 0:
-        fallback = "https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=900&q=85"
-        for category, items in MENU.items():
-            for name, price in items:
-                parcel_available = 1 if category == "Breakfast / Tiffin" else 0
-                conn.execute(
-                    "INSERT INTO menu_items (name, category, description, image, normal_price, parcel_available, parcel_price, admin_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        name,
-                        category,
-                        f"Freshly prepared {name}.",
-                        IMAGES.get(name, fallback),
-                        price,
-                        parcel_available,
-                        price + 20 if parcel_available else None,
-                        "Supplied normal price: Rs.180; original parcel note was Rs.150. Confirm before changing." if name == "Special Biryani" else None,
-                    ),
+    CREATE TABLE IF NOT EXISTS payment_attempts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id TEXT NOT NULL,
+        gateway_order_id TEXT UNIQUE,
+        gateway_payment_id TEXT UNIQUE,
+        amount INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS notification_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        recipient TEXT NOT NULL,
+        status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 1,
+        provider_message_id TEXT,
+        response TEXT,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(order_id, event_type)
+    );
+    CREATE TABLE IF NOT EXISTS webhook_events (
+        event_id TEXT PRIMARY KEY,
+        event_type TEXT NOT NULL,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    );
+    """
+    is_postgres = isinstance(conn, _PostgresConnection)
+    try:
+        statements = [statement.strip() for statement in schema.split(";") if statement.strip()]
+        for statement in statements:
+            if is_postgres:
+                statement = statement.replace(
+                    "INTEGER PRIMARY KEY AUTOINCREMENT",
+                    "BIGSERIAL PRIMARY KEY",
                 )
-    conn.commit()
-    conn.close()
+            conn.execute(statement)
+
+        if is_postgres:
+            columns = {
+                row["column_name"]
+                for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = 'orders'"
+                ).fetchall()
+            }
+        else:
+            columns = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(orders)").fetchall()
+            }
+        migrations = {
+            "payment_status": "TEXT NOT NULL DEFAULT 'PENDING'",
+            "payment_method": "TEXT NOT NULL DEFAULT 'UPI'",
+            "gateway_order_id": "TEXT",
+            "gateway_payment_id": "TEXT",
+            "idempotency_key": "TEXT",
+            "admin_sms_status": "TEXT NOT NULL DEFAULT 'NOT_SENT'",
+            "customer_sms_status": "TEXT NOT NULL DEFAULT 'NOT_SENT'",
+        }
+        for column, definition in migrations.items():
+            if column not in columns:
+                if is_postgres:
+                    conn.execute(
+                        f"ALTER TABLE orders ADD COLUMN IF NOT EXISTS {column} {definition}"
+                    )
+                else:
+                    conn.execute(f"ALTER TABLE orders ADD COLUMN {column} {definition}")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS orders_idempotency_key "
+            "ON orders (idempotency_key)"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS orders_gateway_order_id "
+            "ON orders (gateway_order_id)"
+        )
+
+        count = conn.execute("SELECT COUNT(*) AS count FROM menu_items").fetchone()["count"]
+        if count == 0:
+            fallback = "https://images.unsplash.com/photo-1547592180-85f173990554?auto=format&fit=crop&w=900&q=85"
+            for category, items in MENU.items():
+                for name, price in items:
+                    parcel_available = 1 if category == "Breakfast / Tiffin" else 0
+                    conn.execute(
+                        "INSERT INTO menu_items (name, category, description, image, normal_price, parcel_available, parcel_price, admin_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            name,
+                            category,
+                            f"Freshly prepared {name}.",
+                            IMAGES.get(name, fallback),
+                            price,
+                            parcel_available,
+                            price + 20 if parcel_available else None,
+                            "Supplied normal price: Rs.180; original parcel note was Rs.150. Confirm before changing." if name == "Special Biryani" else None,
+                        ),
+                    )
+        conn.commit()
+    finally:
+        conn.close()

@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout · BVC Canteen</title><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/static/css/style.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout · BVC Canteen</title><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet"><link rel="stylesheet" href="/static/css/style.css"><link rel="stylesheet" href="/static/css/payment.css"></head>
 <body class="inner-page">
   <header class="navbar simple"><a class="brand" href="/"><span class="brand-mark">BVC</span><span><strong>SMART CANTEEN</strong></span></a><a class="cart-button" href="/cart">Cart <span id="cart-count">0</span></a></header>
   <main class="page-shell"><div class="page-heading"><div><small>SECURE CHECKOUT</small><h1>Pickup & Payment</h1></div><span class="demo-badge">UPI payment · amount included in QR</span></div>
@@ -9,5 +9,5 @@
   <h2>Pickup Date & Slot</h2><label>Pickup Date<input type="date" name="pickup_date" required></label><div id="slot-grid" class="slot-grid"></div></section><aside class="order-summary"><h3>Payment Summary</h3><div id="checkout-items"></div><hr><div class="summary-row"><span>Subtotal</span><strong id="checkout-subtotal">₹0</strong></div><div class="summary-row"><span>Breakfast parcel charges</span><strong id="checkout-parcel">₹0</strong></div><div class="summary-total"><span>Total to pay</span><strong id="checkout-total">₹0</strong></div><button class="button primary full" type="submit">Continue to UPI Payment</button><small class="payment-note">Scan from another device, or open a UPI app on this phone.</small></aside></form>
   <section id="upi-payment-panel" class="upi-payment-panel hidden"></section></main>
   <footer><div><strong>BVC SMART CANTEEN</strong><p>Questions? Call <a href="tel:8074024154">8074024154</a></p></div><p>BVC Engineering College, Odalarevu · Main Canteen Block</p></footer>
-  <div id="toast" class="toast"></div><script src="/static/js/app.js"></script>
+  <div id="toast" class="toast"></div><script src="https://checkout.razorpay.com/v1/checkout.js"></script><script src="/static/js/app.js"></script>
 </body></html>

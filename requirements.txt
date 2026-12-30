@@ -3,3 +3,4 @@ qrcode==8.0
 Pillow==11.1.0
 razorpay==1.4.2
 requests==2.32.3
+psycopg[binary]==3.2.6
