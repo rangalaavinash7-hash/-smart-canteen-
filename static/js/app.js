@@ -103,7 +103,7 @@
           const data = await api("/api/cart", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ items }) });
           state.cart = data.items;
           document.querySelectorAll("#cart-count").forEach(el => el.textContent = data.count);
-          el.animate && el.animate([{transform:"scale(1)"},{transform:"scale(1.18)"},{transform:"scale(1)"}],{duration:300});
+          document.querySelector("#cart-count")?.animate([{transform:"scale(1)"},{transform:"scale(1.18)"},{transform:"scale(1)"}],{duration:300});
           toast("Added to your cart");
         } catch (error) { toast(error.message); }
       }
@@ -211,14 +211,11 @@
       data.items = cartData.items.map(item => ({ id:item.id, quantity:item.quantity, selection:item.selection }));
       try {
         const result = await api("/api/checkout", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(data) });
-        if (result.demo_mode) {
-          if (!confirm("DEMO PAYMENT MODE\nNo real money will be charged.\nConfirm demo payment?")) return;
-          const payment = await api("/api/payment/verify", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ order_id:result.order_id, demo:true }) });
-          state.cart = [];
-          window.location.href = "/receipt/" + payment.order.id;
-        } else {
-          toast("Razorpay Checkout integration ready");
-        }
+        form.classList.add("hidden");
+        const panel = document.getElementById("upi-payment-panel");
+        panel.classList.remove("hidden");
+        panel.innerHTML = `<img class="upi-qr" src="${result.qr_data}" alt="UPI payment QR for ${money(result.total)}"><div class="upi-details"><span class="eyebrow">PAY WITH ANY UPI APP</span><h2>Scan & pay the exact amount</h2><p>Scan this QR using PhonePe, Google Pay, Paytm or another UPI app. The amount is included in the QR.</p><p class="upi-vpa">${result.upi_id}</p><p class="upi-total">${money(result.total)}</p><p><strong>Order:</strong> ${result.order_id}<br><strong>Pickup:</strong> ${data.pickup_date} · ${data.pickup_slot}<br><strong>Contact:</strong> ${result.phone_number}<br><strong>Address:</strong> ${result.address}</p><div class="payment-pending">Payment is not auto-confirmed from a QR scan. Save your UPI transaction reference; canteen staff will verify it before marking this order PAID.</div><div class="upi-actions"><a class="button primary" href="${result.upi_uri}">Open UPI app</a><a class="button ghost" href="/track/${result.order_id}">Track order</a></div></div>`;
+        window.scrollTo({ top: panel.offsetTop - 90, behavior: "smooth" });
       } catch (error) { toast(error.message); }
     });
   }
@@ -244,6 +241,16 @@
   function initAdmin() {
     const container = document.getElementById("admin-orders");
     if (!container) return;
+    const login = document.getElementById("admin-login");
+    const content = document.getElementById("admin-content");
+    const showLogin = () => {
+      login.classList.remove("hidden");
+      content.classList.add("hidden");
+    };
+    const showContent = () => {
+      login.classList.add("hidden");
+      content.classList.remove("hidden");
+    };
     async function loadOrders() {
       const orders = await api("/api/admin/orders");
       container.innerHTML = orders.map(({order,items}) => `<article class="admin-order"><header><div><strong>${order.id}</strong><br><small>${order.student_name} · ${order.roll_number} · ${order.department} · ${order.class_section}</small></div><select class="status-select" data-order-status="${order.id}">${["PENDING","PAID","PREPARING","READY","COLLECTED"].map(s=>`<option ${order.status===s?"selected":""}>${s}</option>`).join("")}</select></header><p><strong>Pickup:</strong> ${order.pickup_date} · ${order.pickup_slot} · <strong>Amount:</strong> ${money(order.total)} · <strong>WhatsApp:</strong> ${order.whatsapp_status}</p><table><thead><tr><th>Item</th><th>Category</th><th>Qty</th><th>Selection</th><th>Total</th></tr></thead><tbody>${items.map(item=>`<tr><td>${item.item_name}</td><td>${item.category}</td><td>${item.quantity}</td><td>${item.category==="Breakfast / Tiffin"?item.selection:"—"}</td><td>${money(item.item_total)}</td></tr>`).join("")}</tbody></table></article>`).join("") || "<div class='tracking-card'>No orders yet.</div>";
@@ -252,11 +259,40 @@
       const items = await api("/api/menu");
       document.getElementById("admin-menu").innerHTML = `<div class="menu-admin-grid">${items.map(item=>`<article class="menu-admin-card" data-menu-id="${item.id}"><small>${item.category}</small><strong>${item.name}</strong><p>${money(item.normal_price)}${item.parcel_available?" · Parcel "+money(item.parcel_price):""}</p><label><input type="checkbox" ${item.available?"checked":""} data-menu-available> Available</label><textarea data-menu-note placeholder="Admin menu note">${item.admin_note||""}</textarea><button class="button primary" data-save-menu>Save</button></article>`).join("")}</div>`;
     }
-    loadOrders(); loadMenu();
+    api("/api/admin/orders").then(() => {
+      showContent();
+      loadOrders();
+      loadMenu();
+    }).catch(showLogin);
+    login.addEventListener("submit", async event => {
+      event.preventDefault();
+      const password = new FormData(login).get("password");
+      try {
+        await api("/api/admin/login", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ password }) });
+        showContent();
+        loadOrders();
+        loadMenu();
+      } catch (error) {
+        document.getElementById("admin-login-error").textContent = error.message;
+      }
+    });
+    document.getElementById("admin-logout").addEventListener("click", async () => {
+      await api("/api/admin/logout", { method:"POST" });
+      showLogin();
+    });
     container.addEventListener("change", async event => {
       if (!event.target.dataset.orderStatus) return;
-      await api("/api/admin/orders/" + event.target.dataset.orderStatus + "/status", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ status:event.target.value }) });
-      toast("Order status updated");
+      const status = event.target.value;
+      const paymentReference = status === "PAID" ? prompt("Confirm you have checked this payment in the canteen UPI account. Enter its UPI transaction reference:") : "";
+      if (status === "PAID" && !paymentReference) {
+        loadOrders();
+        return;
+      }
+      try {
+        await api("/api/admin/orders/" + event.target.dataset.orderStatus + "/status", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ status, payment_reference:paymentReference }) });
+        toast("Order status updated");
+        loadOrders();
+      } catch (error) { toast(error.message); loadOrders(); }
     });
     document.getElementById("admin-menu").addEventListener("click", async event => {
       const button = event.target.closest("[data-save-menu]");

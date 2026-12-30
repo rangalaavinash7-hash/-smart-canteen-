@@ -2,17 +2,20 @@ import os
 import uuid
 import io
 import base64
+import hmac
+from urllib.parse import urlencode
 from datetime import date
 
 from flask import Flask, jsonify, render_template, request, session
 import qrcode
 
 from database import init_db, get_db, SLOTS
-from services.payment_service import create_payment_order, verify_signature, verify_webhook
+from services.payment_service import verify_webhook
 from services.whatsapp_service import send_paid_order
 
 app = Flask(__name__)
-app.secret_key = os.getenv("SECRET_KEY", "dev-only-change-this-secret")
+app.secret_key = os.getenv("SECRET_KEY") or os.urandom(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 
 init_db()
 
@@ -57,7 +60,28 @@ def calculate_cart(items):
             "item_total": item_total,
         })
     conn.close()
-    return subtotal, parcel_charges, subtotal, safe_items
+    return subtotal - parcel_charges, parcel_charges, subtotal, safe_items
+
+
+def make_upi_payment_qr(total, order_id):
+    upi_id = os.getenv("UPI_VPA", "Q454323053@ybl")
+    payee = os.getenv("UPI_PAYEE_NAME", "BVC Smart Canteen")
+    upi_uri = "upi://pay?" + urlencode({
+        "pa": upi_id,
+        "pn": payee,
+        "am": f"{total:.2f}",
+        "cu": "INR",
+        "tn": f"BVC Canteen Order {order_id}",
+    })
+    image = qrcode.make(upi_uri)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    qr_data = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    return upi_id, upi_uri, qr_data
+
+
+def admin_is_authenticated():
+    return bool(session.get("admin_authenticated"))
 
 
 @app.route("/")
@@ -179,7 +203,7 @@ def api_checkout():
         conn.close()
         return jsonify({"error": "This pickup slot is full"}), 409
 
-    order_id = "BVC-" + uuid.uuid4().hex[:8].upper()
+    order_id = "BVC-" + uuid.uuid4().hex[:12].upper()
     qr_reference = "BVCQR-" + uuid.uuid4().hex.upper()
     status = "PENDING"
     conn.execute(
@@ -207,59 +231,25 @@ def api_checkout():
     conn.commit()
     conn.close()
 
-    payment = create_payment_order(total * 100, order_id)
+    upi_id, upi_uri, qr_data = make_upi_payment_qr(total, order_id)
     return jsonify({
         "order_id": order_id,
         "qr_reference": qr_reference,
         "total": total,
-        "demo_mode": payment is None,
-        "razorpay": payment,
-        "key_id": os.getenv("RAZORPAY_KEY_ID"),
+        "payment_status": "PENDING",
+        "upi_id": upi_id,
+        "upi_uri": upi_uri,
+        "qr_data": qr_data,
+        "phone_number": "8074024154",
+        "address": "BVC Engineering College, Odalarevu, Main Canteen Block",
     })
 
 
 @app.route("/api/payment/verify", methods=["POST"])
 def payment_verify():
-    data = request.get_json(silent=True) or {}
-    order_id = data.get("order_id")
-    conn = get_db()
-    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
-    if not order:
-        conn.close()
-        return jsonify({"error": "Order not found"}), 404
-    if os.getenv("RAZORPAY_KEY_ID") and os.getenv("RAZORPAY_KEY_SECRET"):
-        valid = verify_signature(
-            data.get("razorpay_order_id", ""),
-            data.get("razorpay_payment_id", ""),
-            data.get("razorpay_signature", ""),
-        )
-    else:
-        valid = data.get("demo") is True
-    if not valid:
-        conn.close()
-        return jsonify({"error": "Payment verification failed"}), 400
-    if order["status"] != "PAID":
-        payment_reference = data.get("razorpay_payment_id", "DEMO-PAYMENT")
-        conn.execute(
-            "UPDATE orders SET status = 'PAID', payment_reference = ? WHERE id = ?",
-            (payment_reference, order_id),
-        )
-        conn.commit()
-        updated = dict(conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone())
-        items = [dict(row) for row in conn.execute("SELECT * FROM order_items WHERE order_id = ?", (order_id,)).fetchall()]
-        notification = send_paid_order(updated, items)
-        conn.execute(
-            "INSERT INTO notification_history (order_id, status, attempts, response) VALUES (?, ?, 1, ?)",
-            (order_id, notification["status"], notification["message"]),
-        )
-        conn.execute("UPDATE orders SET whatsapp_status = ? WHERE id = ?", (notification["status"], order_id))
-        conn.commit()
-    else:
-        updated = dict(order)
-        items = [dict(row) for row in conn.execute("SELECT * FROM order_items WHERE order_id = ?", (order_id,)).fetchall()]
-    conn.close()
-    session[CART_KEY] = []
-    return jsonify({"status": "PAID", "order": updated, "items": items})
+    return jsonify({
+        "error": "UPI payment is not verified automatically. Canteen staff must confirm settlement."
+    }), 409
 
 
 @app.route("/api/payment/webhook", methods=["POST"])
@@ -284,6 +274,8 @@ def get_order(order_id):
 
 @app.route("/api/admin/orders")
 def admin_orders():
+    if not admin_is_authenticated():
+        return jsonify({"error": "Admin login required"}), 401
     conn = get_db()
     orders = conn.execute("SELECT * FROM orders ORDER BY created_at DESC").fetchall()
     result = []
@@ -296,6 +288,8 @@ def admin_orders():
 
 @app.route("/api/admin/menu", methods=["POST"])
 def admin_update_menu():
+    if not admin_is_authenticated():
+        return jsonify({"error": "Admin login required"}), 401
     data = request.get_json(silent=True) or {}
     if not data.get("id"):
         return jsonify({"error": "Menu item id required"}), 400
@@ -311,15 +305,66 @@ def admin_update_menu():
 
 @app.route("/api/admin/orders/<order_id>/status", methods=["POST"])
 def admin_order_status(order_id):
+    if not admin_is_authenticated():
+        return jsonify({"error": "Admin login required"}), 401
     data = request.get_json(silent=True) or {}
     status = data.get("status")
-    if not status:
-        return jsonify({"error": "Status required"}), 400
+    allowed_statuses = {"PENDING", "PAID", "PREPARING", "READY", "COLLECTED"}
+    if status not in allowed_statuses:
+        return jsonify({"error": "Invalid order status"}), 400
     conn = get_db()
-    conn.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id.upper()))
+    order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id.upper(),)).fetchone()
+    if not order:
+        conn.close()
+        return jsonify({"error": "Order not found"}), 404
+    if status == "PAID" and not str(data.get("payment_reference", "")).strip():
+        conn.close()
+        return jsonify({"error": "Enter the verified UPI transaction reference before confirming payment"}), 400
+
+    newly_paid = status == "PAID" and order["status"] != "PAID"
+    if newly_paid:
+        conn.execute(
+            "UPDATE orders SET status = ?, payment_reference = ? WHERE id = ?",
+            (status, data["payment_reference"].strip(), order_id.upper()),
+        )
+    else:
+        conn.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id.upper()))
+    if newly_paid:
+        attempts = conn.execute(
+            "SELECT COUNT(*) FROM notification_history WHERE order_id = ?",
+            (order_id.upper(),),
+        ).fetchone()[0]
+        if attempts == 0:
+            updated = dict(conn.execute("SELECT * FROM orders WHERE id = ?", (order_id.upper(),)).fetchone())
+            items = [dict(row) for row in conn.execute("SELECT * FROM order_items WHERE order_id = ?", (order_id.upper(),)).fetchall()]
+            notification = send_paid_order(updated, items)
+            conn.execute(
+                "INSERT INTO notification_history (order_id, status, attempts, response) VALUES (?, ?, 1, ?)",
+                (order_id.upper(), notification["status"], notification["message"]),
+            )
+            conn.execute("UPDATE orders SET whatsapp_status = ? WHERE id = ?", (notification["status"], order_id.upper()))
     conn.commit()
     conn.close()
     return jsonify({"status": "updated"})
+
+
+@app.route("/api/admin/login", methods=["POST"])
+def admin_login():
+    admin_password = os.getenv("ADMIN_PASSWORD")
+    if not admin_password:
+        return jsonify({"error": "Set the ADMIN_PASSWORD environment variable before admin login"}), 503
+    data = request.get_json(silent=True) or {}
+    password = str(data.get("password", ""))
+    if not hmac.compare_digest(password, admin_password):
+        return jsonify({"error": "Incorrect admin password"}), 401
+    session["admin_authenticated"] = True
+    return jsonify({"status": "authenticated"})
+
+
+@app.route("/api/admin/logout", methods=["POST"])
+def admin_logout():
+    session.pop("admin_authenticated", None)
+    return jsonify({"status": "logged_out"})
 
 
 @app.route("/receipt/<order_id>")
