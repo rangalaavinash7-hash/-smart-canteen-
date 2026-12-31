@@ -42,6 +42,7 @@ app.config["DATABASE_INITIALIZED"] = False
 
 CART_KEY = "bvc_cart"
 MERCHANT_UPI_ID = "Q454323053@ybl"
+MERCHANT_UPI_NUMBER = "8074024154"
 PAYMENT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "data", "payment.json")
 with open(PAYMENT_CONFIG_PATH, encoding="utf-8") as payment_config_file:
     PAYMENT_CONFIG = json.load(payment_config_file)
@@ -49,6 +50,7 @@ if not isinstance(PAYMENT_CONFIG, dict):
     raise ValueError("data/payment.json must contain a JSON object")
 required_payment_fields = (
     "merchant_upi_id",
+    "merchant_upi_number",
     "payee_name",
     "merchant_qr_image",
     "merchant_code",
@@ -63,6 +65,8 @@ if any(
     raise ValueError("data/payment.json is missing required string values")
 if PAYMENT_CONFIG["merchant_upi_id"] != MERCHANT_UPI_ID:
     raise ValueError("The merchant UPI ID in data/payment.json must remain unchanged")
+if PAYMENT_CONFIG["merchant_upi_number"] != MERCHANT_UPI_NUMBER:
+    raise ValueError("The merchant UPI number in data/payment.json must remain unchanged")
 
 if not os.getenv("VERCEL"):
     init_db()
@@ -183,10 +187,9 @@ def calculate_cart(items):
     return subtotal - parcel_charges, parcel_charges, subtotal, safe_items
 
 
-def make_upi_payment_qr(total, order_id):
-    upi_id = PAYMENT_CONFIG["merchant_upi_id"]
-    upi_uri = "upi://pay?" + urlencode({
-        "pa": upi_id,
+def make_upi_payment_uri(total, order_id, payment_address):
+    return "upi://pay?" + urlencode({
+        "pa": payment_address,
         "pn": PAYMENT_CONFIG["payee_name"],
         "mc": PAYMENT_CONFIG["merchant_code"],
         "mode": PAYMENT_CONFIG["mode"],
@@ -196,6 +199,11 @@ def make_upi_payment_qr(total, order_id):
         "tn": f"BVC Canteen Order {order_id}",
         "tr": order_id,
     })
+
+
+def make_upi_payment_qr(total, order_id):
+    upi_id = PAYMENT_CONFIG["merchant_upi_id"]
+    upi_uri = make_upi_payment_uri(total, order_id, upi_id)
     image = qrcode.make(upi_uri)
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
@@ -230,6 +238,7 @@ def _load_order_items(order_id):
 
 def _checkout_payload(order, gateway_error=None):
     upi_id, upi_uri, qr_data = make_upi_payment_qr(order["total"], order["id"])
+    upi_phone_number = PAYMENT_CONFIG["merchant_upi_number"]
     gateway_order_id = order["gateway_order_id"]
     payload = {
         "order_id": order["id"],
@@ -239,6 +248,8 @@ def _checkout_payload(order, gateway_error=None):
         "payment_method": order["payment_method"],
         "upi_id": upi_id,
         "upi_uri": upi_uri,
+        "upi_phone_number": upi_phone_number,
+        "upi_phone_uri": make_upi_payment_uri(order["total"], order["id"], upi_phone_number),
         "qr_data": qr_data,
         "merchant_qr_url": PAYMENT_CONFIG["merchant_qr_image"],
         "gateway_available": bool(gateway_order_id and payment_gateway_configured()),
@@ -247,7 +258,7 @@ def _checkout_payload(order, gateway_error=None):
         "gateway_amount": int(order["total"]) * 100,
         "gateway_currency": PAYMENT_CONFIG["currency"],
         "gateway_error": gateway_error,
-        "phone_number": "8074024154",
+        "phone_number": upi_phone_number,
         "address": "BVC Engineering College, Odalarevu, Main Canteen Block",
     }
     return payload

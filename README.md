@@ -21,9 +21,9 @@ The homepage hero adds a lightweight WebGL particle layer and CSS lighting, dept
 
 ## UPI and payment verification
 
-The merchant UPI ID is fixed to `Q454323053@ybl`. Checkout displays the supplied original PhonePe QR and creates an order-specific UPI URI/QR containing the exact amount in INR. The static merchant QR is only a reference; use the order-specific QR to include the order amount.
+The merchant UPI ID is fixed to `Q454323053@ybl`, and the canteen's UPI-registered phone number is `8074024154`. Checkout provides the order-specific QR and UPI ID payment link, plus a phone-number UPI link. Both payment links prefill the exact order amount and reference. Phone-number payments require a UPI app that supports the registered UPI Number; confirm the payee and amount before authorizing. The static merchant QR is only a reference; use the order-specific QR to include the order amount.
 
-QR metadata is stored in `data/payment.json` and is used by the backend checkout JSON response. Keep `merchant_upi_id` unchanged; the backend rejects a different value. The dynamic payment amount is calculated from the server-side order and is not read from JSON.
+QR metadata is stored in `data/payment.json` and is used by the backend checkout JSON response. Keep `merchant_upi_id` and `merchant_upi_number` unchanged; the backend rejects different values. The dynamic payment amount is calculated from the server-side order and is not read from JSON.
 
 Direct UPI payments cannot be verified by a browser callback or by scanning a QR. Without gateway credentials, the order remains `PENDING` until an authorized admin checks the actual settlement and enters its transaction reference. The application never marks a payment successful because the customer opened an app or clicked a button.
 

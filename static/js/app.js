@@ -272,7 +272,8 @@
               <p class="upi-vpa">${result.upi_id}</p>
               <p class="upi-total">Total payable: ${money(result.total)}</p>
               <a class="button primary full" href="${result.upi_uri}">Open UPI app</a>
-              <small>Use PhonePe, Google Pay, Paytm, or another UPI app. This QR includes this order's exact amount in INR.</small>
+              <a class="button secondary full upi-phone-pay" href="${result.upi_phone_uri}">Pay by phone number (UPI)</a>
+              <small>Use a UPI app that supports the canteen's registered UPI number (${result.upi_phone_number}). Confirm the payee and amount in your UPI app.</small>
             </section>
             <section class="payment-qr-card merchant-qr-card">
               <h3>Original PhonePe merchant QR</h3>
@@ -391,7 +392,9 @@
             result.gateway_currency = nextAttempt.gateway_currency;
             result.qr_data = nextAttempt.qr_data;
             result.upi_uri = nextAttempt.upi_uri;
+            result.upi_phone_uri = nextAttempt.upi_phone_uri;
             document.querySelector(".payment-qr-card .upi-qr").src = nextAttempt.qr_data;
+            document.querySelector(".upi-phone-pay").href = nextAttempt.upi_phone_uri;
             document.getElementById("razorpay-pay")?.classList.remove("hidden");
             if (result.gateway_available) {
               await openGatewayCheckout(result);

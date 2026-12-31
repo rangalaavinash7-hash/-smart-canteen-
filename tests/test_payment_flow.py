@@ -67,6 +67,7 @@ class PaymentFlowTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         result = response.get_json()
         query = parse_qs(urlsplit(result["upi_uri"]).query)
+        phone_query = parse_qs(urlsplit(result["upi_phone_uri"]).query)
         self.assertEqual(result["payment_status"], "PENDING")
         self.assertFalse(result["gateway_available"])
         self.assertEqual(result["upi_id"], "Q454323053@ybl")
@@ -78,6 +79,12 @@ class PaymentFlowTests(unittest.TestCase):
         self.assertEqual(query["mode"], [canteen.PAYMENT_CONFIG["mode"]])
         self.assertEqual(query["purpose"], [canteen.PAYMENT_CONFIG["purpose"]])
         self.assertEqual(query["cu"], [canteen.PAYMENT_CONFIG["currency"]])
+        self.assertEqual(result["upi_phone_number"], "8074024154")
+        self.assertEqual(phone_query["pa"], ["8074024154"])
+        self.assertEqual(phone_query["pn"], [canteen.PAYMENT_CONFIG["payee_name"]])
+        self.assertEqual(phone_query["am"], ["20.00"])
+        self.assertEqual(phone_query["cu"], [canteen.PAYMENT_CONFIG["currency"]])
+        self.assertEqual(phone_query["tr"], [result["order_id"]])
         self.assertTrue(result["qr_data"].startswith("data:image/png;base64,"))
         self.assertEqual(
             result["merchant_qr_url"],
