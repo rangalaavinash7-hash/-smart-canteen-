@@ -15,6 +15,10 @@ Open <http://127.0.0.1:5000>. The API health check is `/api/health`; it returns 
 
 Local development uses `canteen.db`. Orders and payment totals are recalculated on the backend from the current menu, not trusted from the browser.
 
+## Homepage visual effects
+
+The homepage hero adds a lightweight WebGL particle layer and CSS lighting, depth, and color refinements. The effect runs only while the hero is visible, uses a reduced particle count on mobile, and is skipped when reduced motion is requested or WebGL is unavailable. Menu ordering, cart, checkout, payment, and admin behavior are unchanged. Rain, advanced reflections, and full PBR/HDR rendering are not applied to the canteen storefront because they would need extra 3D assets and are not suitable for the food-ordering interface.
+
 ## UPI and payment verification
 
 The merchant UPI ID is fixed to `Q454323053@ybl`. Checkout displays the supplied original PhonePe QR and creates an order-specific UPI URI/QR containing the exact amount in INR. The static merchant QR is only a reference; use the order-specific QR to include the order amount.

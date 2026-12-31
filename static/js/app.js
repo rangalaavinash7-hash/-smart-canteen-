@@ -77,11 +77,12 @@
         </div>` : "";
       const price = item.category === "Breakfast / Tiffin" && selection === "Parcel" ? item.parcel_price : item.normal_price;
       return `<article class="food-card">
-        <div class="food-image-wrap"><img src="${item.image}" alt="${item.name}" onerror="fallbackImage(event)"><span class="availability">Available</span></div>
+        <div class="food-image-wrap"><img src="${item.image}" alt="${item.name}"><span class="availability">Available</span></div>
         <div class="food-body"><span class="category-name">${item.category}</span><div class="food-title-row"><h3>${item.name}</h3><span class="food-price">${money(price)}</span></div>
         ${parcelControl}<div class="card-bottom"><div class="quantity-control" data-quantity="${item.id}"><button data-change="-1">−</button><span>${quantity}</span><button data-change="1">+</button></div><button class="button primary add-button" data-add="${item.id}">Add to Cart</button></div></div>
       </article>`;
     }).join("");
+    grid.querySelectorAll(".food-image-wrap img").forEach(image => image.addEventListener("error", fallbackImage, { once: true }));
   }
   function bindMenu() {
     document.querySelectorAll(".category-link").forEach(button => button.addEventListener("click", () => {
@@ -157,12 +158,13 @@
     container.innerHTML = data.items.map(item => {
       const menuItem = state.menu.find(m => m.id === item.id) || {};
       return `<article class="cart-row">
-        <img src="${menuItem.image || ""}" alt="${item.item_name}" onerror="fallbackImage(event)">
+        <img src="${menuItem.image || ""}" alt="${item.item_name}">
         <div><h3>${item.item_name}</h3><small>${item.category}${item.category==="Breakfast / Tiffin" ? " · " + item.selection : ""}</small><br><strong>${money(item.unit_price)}</strong></div>
         <div class="quantity-control" data-cart-id="${item.id}" data-cart-selection="${item.selection}"><button data-cart-change="-1">−</button><span>${item.quantity}</span><button data-cart-change="1">+</button></div>
         <button class="remove-button" data-remove="${item.id}" data-remove-selection="${item.selection}" aria-label="Remove">×</button>
       </article>`;
     }).join("");
+    container.querySelectorAll("img").forEach(image => image.addEventListener("error", fallbackImage, { once: true }));
   }
   async function syncCartItems(items) {
     const data = await api("/api/cart", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ items }) });
